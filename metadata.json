@@ -1,4 +1,6 @@
 {
   "name": "TravelMate AI",
-  "description": "AI-powered luxury travel discovery, itinerary planning, boutique stays, live weather, and multilingual travel concierge."
+  "description": "AI-powered luxury travel discovery, itinerary planning, boutique stays, live weather, and multilingual travel concierge.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

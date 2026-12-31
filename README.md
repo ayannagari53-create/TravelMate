@@ -1,209 +1,117 @@
 # TravelMate AI
 
-TravelMate AI is a luxury travel discovery and AI itinerary-planning interface built as a single React component. It combines curated Indian/global destinations, boutique hotel data, multilingual navigation, voice input, live weather, Gemini-powered trip generation, a travel concierge chatbot, saved-trip management, wishlist behavior, currency conversion, themes, and budget charts.
+TravelMate AI is an intelligent travel discovery, interactive **3D destination exploration**, and AI itinerary-planning platform powered by a React 19 + Vite 6 + Tailwind CSS v4 frontend and an Express 5 (`server.ts`) backend.
 
-> **Current workspace status:** the workspace contains only `main.tsx`. It is not a complete runnable project because there is no `package.json`, Vite/React entry file, Tailwind configuration, or environment configuration. `main.tsx` is intended to be integrated into a React host application.
+It combines curated Indian and global destinations, boutique stays, a photo gallery, live weather, multilingual UI/voice input across English + 22 scheduled Indian languages (with Urdu RTL), server-side Gemini AI trip generation and concierge chat, and the integrated **TravelMate 3D Explorer**.
 
-## Main Features
+## Key Features
 
-- **AI trip planner** with destination, origin, dates, travellers, budget, travel style, interests, transport, and accommodation preferences.
-- **Gemini-generated structured itineraries** with day-wise morning/afternoon/evening plans, food recommendations, estimated daily costs, attractions, stays, transport advice, and travel tips.
-- **Smart offline fallback itinerary** when Gemini is unavailable, rate-limited, or the API key is empty.
-- **Travel concierge chatbot** that sends user queries to Gemini and falls back to a helpful local response.
-- **Live weather** through Open-Meteo geocoding and forecast APIs.
-- **Voice destination search/chat** using the browser Web Speech API, with locale support for the selected language.
-- **English + 22 scheduled Indian languages** in the language selector.
-- **RTL support** for Urdu.
-- **Three visual themes:** Sanctuary, Midnight, and Ivory.
-- **Six currency displays:** INR, USD, EUR, GBP, JPY, and AED, using fixed conversion rates.
-- **Curated destination explorer** with India/international filtering and text search.
-- **Boutique hotel explorer** with city filtering and maximum nightly budget filtering.
-- **Wishlist drawer** for destinations and hotels.
-- **Saved trip vault** with view, edit, share, and delete actions.
-- **Budget planner** with Recharts pie and bar charts.
-- **Clipboard sharing**, browser print/PDF flow, Google Maps route links, and toast notifications.
-- **Demo sign-in/sign-up modal** that creates a local user object without authentication services.
+- **TravelMate 3D Explorer (`3D Explorer`)**:
+  - **Three Viewing Modes**: Interactive **2D Map View** (Leaflet + OpenStreetMap), **3D City View** (Three.js + React Three Fiber + Drei with live OpenStreetMap Overpass building extrusions/roads where available and curated landmark monuments), and **Street Photos** (curated photography with honest external links to Google Street View 360° panoramas).
+  - **Cinematic Exploration Mode**: Smooth automated camera flythroughs between highlights with Play/Pause, Reset, Exit, floating labels toggle, and optional procedural ambient soundscape (disabled by default).
+  - **Interactive Landmark Discovery**: Clickable monuments in both 2D and 3D views opening a detail panel with coordinates, historical & architectural context, verified/unverified visitor info disclosure, nearby sites, Wishlist save, Add to Itinerary queue, Directions link, and live AI landmark Q&A.
+  - **Smart Distance & Route Tools**: Select start/end points and travel mode (Walking, Driving, Cycling). Clearly separates straight-line (Haversine) distance from actual OSRM road distance and travel time.
+  - **Heritage & History Explorer**: Architectural identity, historical timelines, interactive heritage walking routes overlaid on the 2D map, living traditions, and public reference links.
+  - **India-First Coverage (14 Curated Destinations)**: Lucknow, Jaipur, Delhi, Agra, Varanasi, Mumbai, Bengaluru, Hyderabad, Goa, Mysuru, Kochi, and Udaipur, plus international cities Kyoto and Interlaken.
+- **Local Experiences (`Experiences`)**: Searchable and filterable catalog of regional dishes, heritage cafés, artisan markets, shopping, and living culture across all curated destinations, with Save, Add to Itinerary queue, and jump-to-3D actions.
+- **AI Trip Planner & Context-Aware Concierge**:
+  - Server-side Gemini AI generates structured day-by-day itineraries tailored to budget, dates, pace, interests, queued 3D Explorer landmarks, and live weather, with an automatic smart offline fallback when unavailable.
+  - Floating TravelMate AI Concierge receives active explorer destination/landmark context, saved places, and trip preferences.
+- **Photo Gallery & Memories (`Gallery`)**: Curated snapshots plus user photo uploads (drag-and-drop with compression or URL), `localStorage` persistence, lightbox, likes, filters, and direct trip-planner handoff.
+- **All Original TravelMate Features Preserved**: Home, Destinations (with **Explore in 3D** buttons), Hotels & Boutique Stays, Budget Planner with Recharts pie/bar charts, Saved Trips vault (edit/share/print/delete), Wishlist drawer, Voice Input (Web Speech API with Indian language fallbacks), 3 Themes (Sanctuary, Midnight, Ivory), 6 Currencies, and English + 22 scheduled Indian languages.
 
-## Technology
-
-The component directly imports:
-
-- React hooks: `useState`, `useEffect`, `useMemo`, and `useRef`
-- `lucide-react` icons
-- `recharts` charts
-- Browser `fetch`, Web Speech API, Clipboard API, and `window.print`
-- Google Generative Language API (Gemini)
-- Open-Meteo geocoding/forecast APIs
-- Unsplash-hosted destination/stay images
-- Google Maps links
-
-The UI uses Tailwind CSS utility classes, including arbitrary values such as `bg-[#09231E]`.
-
-## Application Structure
-
-All application logic is currently inside `main.tsx`:
-
-- **Language configuration and translations** — English plus 22 scheduled Indian languages.
-- **Currency configuration** — fixed INR-based conversion rates.
-- **Theme configuration** — Tailwind class sets for Sanctuary, Midnight, and Ivory.
-- **Curated data** — destination records and boutique hotel records.
-- **Gemini helper** — POSTs structured prompts to Gemini with retry/backoff.
-- **`App` component** — navigation, state, handlers, derived data, and all page rendering.
-- **`BookmarkIcon` helper** — a small calendar icon used in saved-trip navigation.
-
-The component uses client-side page switching through `activePage`; it does not use React Router.
-
-## Pages / Views
-
-The `activePage` state switches among:
-
-- `home` — hero search, featured destinations, featured stays, feature overview, and footer.
-- `destinations` — searchable/filterable destination explorer.
-- `hotels` — city/budget-filterable boutique stay explorer.
-- `planner` — detailed trip form, Gemini generation, itinerary output, weather, map route, save/share/print actions.
-- `budget` — budget allocation controls and Recharts visualizations.
-- `saved` — saved itinerary cards with view/edit/share/delete actions.
-
-The wishlist and authentication flows are rendered as overlays/modals.
-
-## State and Data Flow
-
-The `App` component owns nearly all state:
-
-- Navigation/theme/language/currency
-- Dropdown, drawer, modal, chat, and toast visibility
-- Demo user/profile state
-- Wishlist items
-- Hero quick-search form
-- Detailed planner form
-- Generated itinerary, live weather, and editing state
-- Saved trips
-- Destination/hotel filters
-- Voice listening state
-- Chat messages/loading state
-
-Important behavior:
-
-- Wishlist and saved trips are stored only in React memory.
-- Theme, language, currency, wishlist, saved trips, and user profile reset when the page reloads.
-- The demo auth form does not validate credentials or call a backend.
-- AI itinerary generation sends a structured JSON schema prompt to Gemini.
-- Gemini responses are parsed as JSON and attached to planner metadata.
-- If Gemini fails or returns no text, a local structured fallback itinerary is generated.
-- The chatbot uses Gemini for replies; if Gemini fails, it returns a local fallback response.
-- Live weather is fetched for the destination when itinerary generation starts.
-- Budget charts use the generated itinerary breakdown when available, otherwise the planner budget allocation.
-
-## External Integrations
-
-### Gemini / Google Generative Language API
-
-`fetchGeminiWithRetry` currently contains:
-
-```ts
-const apiKey = "";
-```
-
-The AI calls therefore fail until an API key is supplied. In a demo host, you can replace it with a development key or Vite environment variable. For a real production application, do not expose a Gemini API key in browser code; route requests through a server-side API or function.
-
-The Gemini model URL currently targets:
+## Architecture
 
 ```text
-gemini-3-flash-preview
+/
+├── server.ts                               # Express 5 API + Vite dev middleware + static SPA fallback
+├── main.tsx                                # Main App shell, navigation, planner, hotels, concierge, themes
+├── index.html                              # HTML entry point
+├── metadata.json                           # App metadata, microphone permission & server-side Gemini flag
+├── package.json                            # Full-stack scripts ("dev": "tsx server.ts", "start": "node server.ts")
+├── src/
+│   ├── main.tsx                            # React root mount
+│   ├── index.css                           # Tailwind CSS v4 entry
+│   ├── components/
+│   │   └── PhotoGallery.tsx                # Traveller snapshots & user photo uploads
+│   └── features/
+│       ├── explorer3d/
+│       │   ├── components/
+│       │   │   ├── TravelMateExplorer.tsx  # 3-pane explorer workspace (lazy-loads 3D canvas)
+│       │   │   ├── Explorer3DCanvas.tsx    # Three.js / R3F scene, OSM buildings, monuments, cinematic rig
+│       │   │   ├── Map2DView.tsx           # Leaflet + OpenStreetMap 2D map, routes & walking trails
+│       │   │   ├── StreetImageryView.tsx   # Curated destination photos + external Google Street View launcher
+│       │   │   ├── LandmarkDetailPanel.tsx # Landmark info, actions, sources & live AI Q&A
+│       │   │   └── HeritagePanel.tsx       # Timelines, architecture, walking routes & traditions
+│       │   ├── data/
+│       │   │   └── destinations.ts         # Curated WGS84 coordinates, landmarks, heritage & experiences
+│       │   ├── services/
+│       │   │   └── explorerApi.ts          # Client wrappers for Express proxy endpoints
+│       │   ├── types/
+│       │   │   └── index.ts                # Shared TypeScript interfaces
+│       │   └── utils/
+│       │       └── geo.ts                  # Haversine distance, coordinate projection, Maps URLs, Web Audio
+│       └── experiences/
+│           └── LocalExperiencesPage.tsx    # Filterable food, market, cafe & cultural experiences view
 ```
 
-If that model is unavailable for your API account or region, update the model name in `fetchGeminiWithRetry`.
+## Server API Routes (`server.ts`)
 
-### Open-Meteo
+All external AI and geo-proxy requests run server-side through Express:
 
-Live weather uses:
+| Endpoint | Method | Purpose |
+| :--- | :--- | :--- |
+| `/api/osm/city` | `POST` | Proxies OpenStreetMap Overpass API for building footprints/heights and roads (radius 250–800m, 30-min in-memory cache). Returns `osm-live` or honest `unavailable` status. |
+| `/api/routes` | `POST` | Proxies OSRM routing (`walking`, `driving`, `cycling`). Always returns `straightLineKm` and adds `roadDistanceKm`/`durationMinutes`/`geometry` when routing succeeds. |
+| `/api/gemini/itinerary` | `POST` | Server-side Gemini structured itinerary generator (accepts `selectedAttractions` and `weatherSummary`). |
+| `/api/gemini/chat` | `POST` | Server-side Gemini concierge chat (accepts active destination/landmark context, saved places, and preferences). |
+| `/api/gemini/destination` | `POST` | Server-side Gemini structured destination intelligence (overview, culture, etiquette, best times, tips). |
+| `/api/gemini/landmark` | `POST` | Server-side Gemini landmark guide & custom Q&A. |
 
-- `https://geocoding-api.open-meteo.com/v1/search`
-- `https://api.open-meteo.com/v1/forecast`
+## Data Sources & Honest Limitations
 
-No API key is required. Weather failures set weather state to `null` rather than fabricating data.
+- **OpenStreetMap Overpass API** (no key required): Provides real building footprints/heights and roads around destination coordinates when Overpass responds quickly. Coverage varies by neighborhood; when unavailable, the 3D scene clearly indicates that live OSM geometry could not be loaded rather than fabricating fake city blocks.
+- **OSRM Public Router** (no key required): Provides road/walking/cycling routing and duration estimates. When unavailable, the UI clearly falls back to dashed straight-line (Haversine) distance and links out to Google Maps Directions.
+- **Open-Meteo** (no key required): Real-time geocoding and weather forecasts.
+- **Street-Level Imagery**: TravelMate AI does not fabricate synthetic 3D streets as real photography. The Street Photos mode displays curated verified destination photos and provides direct links to open Google Street View 360° panoramas externally.
+- **Curated Heritage Metadata & Opening Hours**: Coordinates, architectural styles, historical summaries, and reference links are curated from public heritage sources. Live opening hours, ticket prices, and temporary closures are marked unverified when not confirmed and should be checked via official tourism portals before visiting.
+- **Persistence**: Trip queue (`travelmate_trip_queue_v1`), user gallery memories, and photo likes persist in browser `localStorage`. Wishlist, saved trips, and demo sign-in remain in React state for lightweight local usage.
 
-### Browser APIs
+### Optional Database Schema (PostgreSQL / Supabase Reference)
 
-- Web Speech API for voice input
-- Clipboard API for sharing itinerary summaries
-- `window.print()` for PDF/print output
-- `navigator`/`window` browser globals
+The app runs directly without a database migration. If you later connect a persistent PostgreSQL/Supabase backend, the core entities map cleanly to:
 
-Voice recognition availability and locale quality depend on the browser and operating system.
+- `destinations (id, name, region, country, lat, lng, summary, architectural_style)`
+- `landmarks (id, destination_id, name, lat, lng, category, description, historical_info, visit_duration_mins, source_url)`
+- `saved_places (id, user_id, item_id, item_type, title, subtitle, created_at)`
+- `saved_itineraries (id, user_id, title, destination_name, payload_json, created_at, updated_at)`
+- `travel_experiences (id, destination_id, name, category, description, signature_items)`
 
-## Run / Integration Setup
+## Local Setup
 
-Because the workspace has no package manifest, use `main.tsx` as an `App` component inside a React host.
-
-Example Vite React TypeScript host setup:
-
-```powershell
-npm create vite@latest travelmate-host -- --template react-ts
-cd travelmate-host
-npm install
-npm install lucide-react recharts
-npm install -D tailwindcss@3 postcss autoprefixer
-npx tailwindcss init -p
-```
-
-Then:
-
-1. Copy `main.tsx` into the host as `src/App.tsx`.
-2. Create or update `src/main.tsx` to render the default `App` export.
-3. Configure Tailwind content in `tailwind.config.js`:
-
-   ```js
-   export default {
-     content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
-     theme: { extend: {} },
-     plugins: [],
-   };
+1. Install dependencies:
+   ```bash
+   npm install
    ```
-4. Add the Tailwind directives to `src/index.css`:
-
-   ```css
-   @tailwind base;
-   @tailwind components;
-   @tailwind utilities;
+2. Copy `.env.example` to `.env` and optionally set your server-side Gemini key:
+   ```env
+   GEMINI_API_KEY=your_gemini_api_key_here
    ```
-5. Import `./index.css` from `src/main.tsx`.
-6. Add a Gemini API key or server-side proxy as described above.
-7. Run:
-
-   ```powershell
+   Without `GEMINI_API_KEY`, the AI Trip Planner and Concierge automatically use built-in smart offline fallback responses. OpenStreetMap, OSRM, and Open-Meteo require no keys.
+3. Run the development server (port `3000`):
+   ```bash
    npm run dev
    ```
+4. Type-check and build for production:
+   ```bash
+   npm run lint
+   npm run build
+   npm start
+   ```
 
-For a production build:
+## Verification Notes
 
-```powershell
-npm run build
-```
-
-## Current Limitations
-
-- No `package.json` or runnable entry point in the current workspace.
-- No backend or database.
-- Auth is a UI/demo flow only.
-- Saved trips and wishlist are memory-only and reset on reload.
-- Gemini API key handling is not production-safe.
-- Gemini model availability depends on API account access.
-- Currency conversion rates are fixed demo values, not live exchange rates.
-- Destination/hotel data is curated static sample data.
-- Hotel cards are discovery data; they do not perform real booking.
-- Some UI labels remain English while the selected language changes only translated keys.
-- The component is large and monolithic; further work should extract pages, data, hooks, and API helpers into modules.
-- The current `fetchLiveWeather` catches errors silently and clears weather state.
-
-## Suggested Next Steps
-
-- Add a complete Vite/React package manifest and entry file.
-- Move Gemini calls to a backend proxy.
-- Add real authentication and database persistence.
-- Persist wishlist/saved trips in local storage or a database.
-- Use live exchange-rate APIs.
-- Split `main.tsx` into page components and shared hooks/helpers.
-- Add tests for itinerary parsing, fallback behavior, filters, and budget calculations.
-- Add strict TypeScript types for itinerary responses and application state.
-- Replace fixed demo dates with date-aware defaults.
+- Verified TypeScript checking (`tsc --noEmit` via `npm run lint`) and production Vite bundling (`npm run build`).
+- Express 5 server hosts all `/api/*` endpoints alongside Vite dev middleware on port `3000`.
+- `Explorer3DCanvas` is lazy-loaded via `React.lazy` + `Suspense`, includes a WebGL software-renderer/fallback guard and React ErrorBoundary, and cleans up Web Audio ambient soundscapes on unmount.
+- To verify manually in a browser: open **3D Explorer**, switch between **2D Map**, **3D City**, and **Street Photos**, test **Cinematic Tour** / **Reset** / **Labels**, click a monument to add it to the trip queue, calculate a route between two landmarks, then open **AI Trip Planner** to confirm queued landmarks appear and are passed into itinerary generation.

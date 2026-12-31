@@ -16,6 +16,10 @@ import PhotoGallery, {
   INITIAL_GALLERY_MEMORIES,
   GalleryMemory
 } from './src/components/PhotoGallery.tsx';
+import TravelMateExplorer from './src/features/explorer3d/components/TravelMateExplorer.tsx';
+import LocalExperiencesPage from './src/features/experiences/LocalExperiencesPage.tsx';
+import { findDestinationByNameOrId } from './src/features/explorer3d/data/destinations.ts';
+import type { ExplorerContextPayload } from './src/features/explorer3d/types/index.ts';
 
 // ============================================================================
 // 1. ALL 22 SCHEDULED INDIAN LANGUAGES + ENGLISH CONFIGURATION & TRANSLATIONS
@@ -1001,22 +1005,30 @@ const HOTELS_DATA = [
 ];
 
 // ============================================================================
-// 4. GEMINI API HELPERS (EXPONENTIAL BACKOFF + STRUCTURED JSON)
+// 4. SERVER-SIDE GEMINI API CLIENT HELPERS (EXPONENTIAL BACKOFF)
 // ============================================================================
-async function fetchGeminiWithRetry(payload, maxRetries = 3) {
-  const apiKey = "";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+async function postJsonWithRetry(endpoint: string, body: Record<string, unknown>, maxRetries = 3) {
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
-      const response = await fetch(url, {
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        const err = new Error(errData?.error || `HTTP ${response.status}`);
+        // Don't retry client validation or missing-key configuration errors
+        if (response.status >= 400 && response.status < 500 || response.status === 503) {
+          throw err;
+        }
+        throw err;
+      }
       return await response.json();
-    } catch (err) {
-      if (attempt === maxRetries - 1) throw err;
+    } catch (err: any) {
+      if (attempt === maxRetries - 1 || /not configured|required/i.test(err?.message || '')) {
+        throw err;
+      }
       await new Promise((r) => setTimeout(r, Math.pow(2, attempt) * 1000));
     }
   }
@@ -1027,10 +1039,24 @@ async function fetchGeminiWithRetry(payload, maxRetries = 3) {
 // ============================================================================
 export default function App() {
   // Navigation & Theme & Localization State
-  const [activePage, setActivePage] = useState('home'); // home | destinations | hotels | planner | budget | saved
+  const [activePage, setActivePage] = useState('home'); // home | destinations | explorer | experiences | hotels | gallery | planner | budget | saved
   const [themeKey, setThemeKey] = useState('sanctuary'); // ivory | midnight | sanctuary
   const [langCode, setLangCode] = useState('en');
   const [currencyCode, setCurrencyCode] = useState('INR');
+  const [explorerDestId, setExplorerDestId] = useState('lucknow');
+  const [explorerContext, setExplorerContext] = useState<ExplorerContextPayload | null>(null);
+  const [selectedItineraryItems, setSelectedItineraryItems] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem('travelmate_trip_queue_v1');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return [];
+  });
 
   // Dropdown / Drawer / Modal States
   const [langMenuOpen, setLangMenuOpen] = useState(false);
@@ -1115,6 +1141,10 @@ export default function App() {
 
   // Voice Search State
   const [isListening, setIsListening] = useState(false);
+  const [listeningTarget, setListeningTarget] = useState<'hero' | 'planner' | 'chat' | null>(null);
+  const recognitionRef = useRef<any>(null);
+  const isStoppingVoiceRef = useRef(false);
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // AI Chatbot State
   const [chatMessages, setChatMessages] = useState([
@@ -1208,8 +1238,11 @@ export default function App() {
   };
 
   const showToast = (message, type = 'success') => {
+    if (toastTimeoutRef.current) {
+      clearTimeout(toastTimeoutRef.current);
+    }
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3600);
+    toastTimeoutRef.current = setTimeout(() => setToast(null), type === 'error' ? 5000 : 3600);
   };
 
   // Toggle Wishlist Item
@@ -1227,6 +1260,52 @@ export default function App() {
   };
 
   const isWishlisted = (id) => wishlist.some((w) => w.id === id);
+
+  const wishlistIds = useMemo(() => new Set<string>(wishlist.map((w) => w.id)), [wishlist]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('travelmate_trip_queue_v1', JSON.stringify(selectedItineraryItems));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [selectedItineraryItems]);
+
+  const openInExplorer = (destIdOrName: string) => {
+    const matched = findDestinationByNameOrId(destIdOrName);
+    setExplorerDestId(matched ? matched.id : 'lucknow');
+    if (!matched) {
+      showToast(`Showing Lucknow in 3D Explorer (no curated 3D dataset yet for "${destIdOrName}").`, 'info');
+    }
+    setActivePage('explorer');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleToggleItineraryItem = (name: string) => {
+    setSelectedItineraryItems((prev) => {
+      if (prev.includes(name)) {
+        showToast(`Removed "${name}" from Trip Queue`, 'info');
+        return prev.filter((item) => item !== name);
+      }
+      showToast(`Added "${name}" to AI Trip Planner queue`, 'success');
+      return [...prev, name];
+    });
+  };
+
+  const handleSendExplorerToPlanner = (destinationName: string, attractions: string[]) => {
+    setPlannerForm((p) => ({ ...p, destination: destinationName }));
+    if (attractions.length > 0) {
+      setSelectedItineraryItems((prev) => Array.from(new Set([...prev, ...attractions])));
+    }
+    setActivePage('planner');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast(`Loaded ${destinationName} into AI Trip Planner`, 'success');
+  };
+
+  const handleAskConciergeFromExplorer = (prompt: string) => {
+    setChatOpen(true);
+    setChatInput(prompt);
+  };
 
   // Fetch Real Live Weather via Open-Meteo (No API key needed, real live data)
   const fetchLiveWeather = async (cityName) => {
@@ -1260,41 +1339,218 @@ export default function App() {
     }
   };
 
-  // Voice Recognition Handler (supports Indian locales)
-  const handleVoiceSearch = (target = 'hero') => {
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      showToast('Voice recognition is not supported in this browser.', 'error');
+  // Cleanup active speech recognition and toast timers on unmount
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          isStoppingVoiceRef.current = true;
+          recognitionRef.current.abort();
+        } catch {
+          // Ignore cleanup errors
+        }
+        recognitionRef.current = null;
+      }
+      if (toastTimeoutRef.current) {
+        clearTimeout(toastTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const stopVoiceSearch = (silent = false) => {
+    isStoppingVoiceRef.current = true;
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // Ignore abort errors
+        }
+      }
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+    setListeningTarget(null);
+    if (!silent) {
+      showToast('Voice input stopped.', 'info');
+    }
+  };
+
+  const applyVoiceTranscript = (target: 'hero' | 'planner' | 'chat', text: string) => {
+    if (target === 'hero') {
+      setHeroSearch((prev) => ({ ...prev, destination: text }));
+    } else if (target === 'planner') {
+      setPlannerForm((prev) => ({ ...prev, destination: text }));
+    } else if (target === 'chat') {
+      setChatInput(text);
+    }
+  };
+
+  // Voice Recognition Handler (supports Indian locales + fallback + safe toggle)
+  const handleVoiceSearch = async (target: 'hero' | 'planner' | 'chat' = 'hero') => {
+    // Toggle off if the same mic button is clicked while already listening
+    if (isListening && listeningTarget === target) {
+      stopVoiceSearch(false);
       return;
     }
-    const recognition = new SpeechRecognition();
-    recognition.lang = currentLang.locale || 'en-IN';
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
 
-    setIsListening(true);
-    showToast(`Listening in ${currentLang.name} (${currentLang.native})... Speak your destination!`, 'info');
+    // Stop any previous session targeting another input before starting a new one
+    if (recognitionRef.current) {
+      stopVoiceSearch(true);
+    }
 
-    recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
-      if (target === 'hero') {
-        setHeroSearch((prev) => ({ ...prev, destination: transcript }));
-      } else if (target === 'planner') {
-        setPlannerForm((prev) => ({ ...prev, destination: transcript }));
-      } else if (target === 'chat') {
-        setChatInput(transcript);
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      showToast('Voice input requires HTTPS or localhost.', 'error');
+      return;
+    }
+
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      showToast(
+        'Voice input is not supported in this browser. Please try Chrome, Edge, or Safari.',
+        'error'
+      );
+      return;
+    }
+
+    // Request microphone access explicitly first so permission errors are clear
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // Release the mic stream immediately so SpeechRecognition can own it
+        stream.getTracks().forEach((track) => track.stop());
+      } catch (err: any) {
+        const name = err?.name || '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+          showToast(
+            'Microphone access is blocked. Please allow microphone permission in your browser settings and try again.',
+            'error'
+          );
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          showToast('No microphone was found on this device.', 'error');
+        } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+          showToast('Your microphone is currently in use by another app.', 'error');
+        } else {
+          showToast('Could not access the microphone. Please check your device settings.', 'error');
+        }
+        return;
       }
-      showToast(`Heard: "${transcript}"`, 'success');
-      setIsListening(false);
+    }
+
+    const startRecognition = (locale: string, didFallback: boolean) => {
+      try {
+        const recognition = new SpeechRecognition();
+        recognitionRef.current = recognition;
+        isStoppingVoiceRef.current = false;
+
+        recognition.lang = locale;
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 1;
+        recognition.continuous = false;
+
+        let capturedFinal = '';
+
+        recognition.onstart = () => {
+          setIsListening(true);
+          setListeningTarget(target);
+          if (didFallback) {
+            showToast(
+              `${currentLang.name} voice isn't supported here — listening in ${locale === 'hi-IN' ? 'Hindi' : 'English'} instead.`,
+              'info'
+            );
+          } else {
+            showToast(
+              `Listening in ${currentLang.name} (${currentLang.native})... Speak now or tap mic to stop.`,
+              'info'
+            );
+          }
+        };
+
+        recognition.onresult = (event: any) => {
+          let interim = '';
+          let finalText = '';
+          for (let i = event.resultIndex || 0; i < event.results.length; i++) {
+            const result = event.results[i];
+            const text = result?.[0]?.transcript || '';
+            if (result.isFinal) {
+              finalText += text;
+            } else {
+              interim += text;
+            }
+          }
+
+          if (finalText.trim()) {
+            capturedFinal = finalText.trim();
+            applyVoiceTranscript(target, capturedFinal);
+            showToast(`Heard: "${capturedFinal}"`, 'success');
+          } else if (interim.trim()) {
+            applyVoiceTranscript(target, interim.trim());
+          }
+        };
+
+        recognition.onnomatch = () => {
+          showToast('Could not recognize speech. Please speak clearly and try again.', 'error');
+        };
+
+        recognition.onerror = (event: any) => {
+          const code = event?.error || '';
+          if (code === 'aborted' && isStoppingVoiceRef.current) {
+            return;
+          }
+
+          // Automatically fall back when the browser lacks speech pack for a regional locale
+          if (code === 'language-not-supported' && !didFallback && locale !== 'en-IN') {
+            const devanagariCodes = ['hi', 'mr', 'mai', 'ne', 'kok', 'doi', 'brx', 'sa', 'sd'];
+            const fallbackLocale = devanagariCodes.includes(currentLang.code) ? 'hi-IN' : 'en-IN';
+            recognitionRef.current = null;
+            startRecognition(fallbackLocale, true);
+            return;
+          }
+
+          recognitionRef.current = null;
+          setIsListening(false);
+          setListeningTarget(null);
+
+          if (code === 'no-speech') {
+            showToast('No speech detected. Tap the mic and speak closer to your microphone.', 'info');
+          } else if (code === 'not-allowed' || code === 'service-not-allowed') {
+            showToast(
+              'Microphone permission was denied. Allow microphone access in your browser bar and retry.',
+              'error'
+            );
+          } else if (code === 'audio-capture') {
+            showToast('No microphone detected or it is busy in another tab/app.', 'error');
+          } else if (code === 'network') {
+            showToast(
+              'Speech recognition service is unavailable. Check your internet connection or try Chrome.',
+              'error'
+            );
+          } else if (code !== 'aborted') {
+            showToast('Could not capture audio. Please try again.', 'error');
+          }
+        };
+
+        recognition.onend = () => {
+          if (recognitionRef.current === recognition) {
+            recognitionRef.current = null;
+            setIsListening(false);
+            setListeningTarget(null);
+          }
+        };
+
+        recognition.start();
+      } catch {
+        recognitionRef.current = null;
+        setIsListening(false);
+        setListeningTarget(null);
+        showToast('Could not start voice input. Please try again.', 'error');
+      }
     };
 
-    recognition.onerror = () => {
-      setIsListening(false);
-      showToast('Could not capture audio. Please try again.', 'error');
-    };
-
-    recognition.onend = () => setIsListening(false);
-    recognition.start();
+    startRecognition(currentLang.locale || 'en-IN', false);
   };
 
   // Generate AI Itinerary using Gemini API
@@ -1317,66 +1573,29 @@ export default function App() {
     const end = new Date(plannerForm.returnDate);
     const numDays = Math.max(1, Math.min(10, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1));
 
-    const prompt = `Create a detailed, realistic ${numDays}-day luxury & smart travel itinerary for ${plannerForm.destination} departing from ${plannerForm.origin} for ${plannerForm.travellers} travellers.
-Dates: ${plannerForm.departureDate} to ${plannerForm.returnDate}.
-Total Budget: ₹${plannerForm.budgetInr} INR.
-Travel Style: ${plannerForm.travelStyle}.
-Interests: ${plannerForm.interests.join(', ')}.
-Transportation Preference: ${plannerForm.transport}.
-Accommodation Preference: ${plannerForm.accommodation}.
-CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day titles, morning/afternoon/evening activities, attraction descriptions, food recommendations, stay suggestions, and travel tips) fluently in ${currentLang.name} (${currentLang.native}). Keep JSON keys in English.`;
-
-    const payload = {
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: 'OBJECT',
-          properties: {
-            tripTitle: { type: 'STRING' },
-            destinationName: { type: 'STRING' },
-            overview: { type: 'STRING' },
-            totalEstimatedInr: { type: 'NUMBER' },
-            budgetBreakdownInr: {
-              type: 'OBJECT',
-              properties: {
-                transportation: { type: 'NUMBER' },
-                accommodation: { type: 'NUMBER' },
-                food: { type: 'NUMBER' },
-                activities: { type: 'NUMBER' },
-                shopping: { type: 'NUMBER' },
-                other: { type: 'NUMBER' }
-              }
-            },
-            days: {
-              type: 'ARRAY',
-              items: {
-                type: 'OBJECT',
-                properties: {
-                  dayNumber: { type: 'NUMBER' },
-                  theme: { type: 'STRING' },
-                  morning: { type: 'STRING' },
-                  afternoon: { type: 'STRING' },
-                  evening: { type: 'STRING' },
-                  localFood: { type: 'STRING' },
-                  estimatedDayCostInr: { type: 'NUMBER' }
-                }
-              }
-            },
-            topAttractions: { type: 'ARRAY', items: { type: 'STRING' } },
-            recommendedStays: { type: 'ARRAY', items: { type: 'STRING' } },
-            transportAdvice: { type: 'STRING' },
-            travelTips: { type: 'ARRAY', items: { type: 'STRING' } }
-          }
-        }
-      }
-    };
-
     try {
-      const result = await fetchGeminiWithRetry(payload);
-      const text = result?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) throw new Error('Empty AI response');
-      const parsed = JSON.parse(text);
+      const weatherSummary = weatherInfo
+        ? `${weatherInfo.temp}°C (range ${weatherInfo.min}–${weatherInfo.max}°C), humidity ${weatherInfo.humidity}%, wind ${weatherInfo.wind} km/h`
+        : undefined;
+      const result = await postJsonWithRetry('/api/gemini/itinerary', {
+        destination: plannerForm.destination,
+        origin: plannerForm.origin,
+        departureDate: plannerForm.departureDate,
+        returnDate: plannerForm.returnDate,
+        travellers: plannerForm.travellers,
+        budgetInr: plannerForm.budgetInr,
+        travelStyle: plannerForm.travelStyle,
+        interests: plannerForm.interests,
+        transport: plannerForm.transport,
+        accommodation: plannerForm.accommodation,
+        languageName: currentLang.name,
+        languageNative: currentLang.native,
+        numDays,
+        selectedAttractions: selectedItineraryItems,
+        weatherSummary,
+      });
+      const parsed = result?.itinerary;
+      if (!parsed) throw new Error('Empty AI response');
       setGeneratedItinerary({
         ...parsed,
         id: editingTripId || `trip-${Date.now()}`,
@@ -1473,19 +1692,19 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
     setIsChatLoading(true);
 
     try {
-      const payload = {
-        contents: [
-          {
-            parts: [
-              {
-                text: `You are TravelMate AI, an expert luxury Indian & global travel concierge. Respond helpfully, concisely, and warmly in ${currentLang.name} (${currentLang.native}). User query: ${userMsg}`
-              }
-            ]
-          }
-        ]
-      };
-      const result = await fetchGeminiWithRetry(payload);
-      const reply = result?.candidates?.[0]?.content?.parts?.[0]?.text || 'I would be delighted to help plan your journey! Please tell me your destination and dates.';
+      const result = await postJsonWithRetry('/api/gemini/chat', {
+        message: userMsg,
+        languageName: currentLang.name,
+        languageNative: currentLang.native,
+        context: {
+          destinationName: explorerContext?.destinationName || plannerForm.destination,
+          landmarkName: explorerContext?.landmarkName,
+          currentItineraryTitle: generatedItinerary?.tripTitle,
+          savedPlaces: wishlist.map((w) => w.title).slice(0, 10),
+          travelPreferences: `${plannerForm.travelStyle} • ${plannerForm.interests.join(', ')} • Budget ${formatMoney(plannerForm.budgetInr)}`,
+        },
+      });
+      const reply = result?.reply || 'I would be delighted to help plan your journey! Please tell me your destination and dates.';
       setChatMessages((prev) => [...prev, { role: 'model', text: reply }]);
     } catch {
       setChatMessages((prev) => [
@@ -1591,14 +1810,15 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
             {[
               { id: 'home', label: t.home },
               { id: 'destinations', label: t.destinations },
+              { id: 'explorer', label: '3D Explorer' },
               { id: 'hotels', label: t.hotels },
-              { id: 'gallery', label: 'Gallery' },
+              { id: 'experiences', label: 'Experiences' },
               { id: 'planner', label: t.planner },
             ].map((item) => (
               <button
                 key={item.id}
                 onClick={() => setActivePage(item.id)}
-                className={`px-3.5 py-2 rounded-full text-sm font-medium transition-all ${
+                className={`px-3 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-all ${
                   activePage === item.id
                     ? theme.activeTab
                     : 'opacity-85 hover:opacity-100'
@@ -1608,12 +1828,12 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
               </button>
             ))}
 
-            {/* More Dropdown (Budget Planner & Saved Trips) */}
+            {/* More Dropdown (Gallery, Budget Planner & Saved Trips) */}
             <div className="relative">
               <button
                 onClick={() => setMoreMenuOpen((o) => !o)}
-                className={`px-3.5 py-2 rounded-full text-sm font-medium flex items-center gap-1 transition-all ${
-                  activePage === 'budget' || activePage === 'saved'
+                className={`px-3 py-2 rounded-full text-sm font-medium flex items-center gap-1 whitespace-nowrap transition-all ${
+                  activePage === 'gallery' || activePage === 'budget' || activePage === 'saved'
                     ? theme.activeTab
                     : 'opacity-85 hover:opacity-100'
                 }`}
@@ -1625,6 +1845,15 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
                   onMouseLeave={() => setMoreMenuOpen(false)}
                   className="absolute right-0 mt-2 w-48 rounded-2xl bg-white text-[#102A43] shadow-xl border border-slate-200 py-2 z-50"
                 >
+                  <button
+                    onClick={() => {
+                      setActivePage('gallery');
+                      setMoreMenuOpen(false);
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-sm hover:bg-slate-100 flex items-center gap-2 font-medium"
+                  >
+                    <Camera className="w-4 h-4 text-emerald-700" /> Gallery
+                  </button>
                   <button
                     onClick={() => {
                       setActivePage('budget');
@@ -1813,7 +2042,9 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
           {[
             { id: 'home', label: t.home },
             { id: 'destinations', label: t.destinations },
+            { id: 'explorer', label: '3D Explorer' },
             { id: 'hotels', label: t.hotels },
+            { id: 'experiences', label: 'Experiences' },
             { id: 'gallery', label: 'Gallery' },
             { id: 'planner', label: t.planner },
             { id: 'budget', label: t.budget },
@@ -1896,12 +2127,16 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
                     <button
                       type="button"
                       onClick={() => handleVoiceSearch('hero')}
-                      title={`Voice Search in ${currentLang.name}`}
+                      aria-label={isListening && listeningTarget === 'hero' ? 'Stop voice search' : `Voice search in ${currentLang.name}`}
+                      aria-pressed={isListening && listeningTarget === 'hero'}
+                      title={isListening && listeningTarget === 'hero' ? 'Stop listening' : `Voice Search in ${currentLang.name}`}
                       className={`p-1.5 rounded-full transition ${
-                        isListening ? 'bg-rose-500 text-white animate-pulse' : 'hover:bg-white/10 text-amber-300'
+                        isListening && listeningTarget === 'hero'
+                          ? 'bg-rose-500 text-white animate-pulse'
+                          : 'hover:bg-white/10 text-amber-300'
                       }`}
                     >
-                      {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                      {isListening && listeningTarget === 'hero' ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                     </button>
                   </div>
                 </div>
@@ -2052,20 +2287,29 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
                       <h3 className="font-serif text-xl font-bold mb-2">{dest.name}</h3>
                       <p className={`text-xs line-clamp-2 mb-4 ${theme.subText}`}>{dest.description}</p>
                     </div>
-                    <div className="pt-3 border-t border-current/10 flex items-center justify-between">
+                    <div className="pt-3 border-t border-current/10 flex items-center justify-between gap-2">
                       <div>
                         <span className="block text-[10px] uppercase opacity-70">Est. Trip</span>
                         <span className="font-bold text-sm">{formatMoney(dest.avgCostInr)}</span>
                       </div>
-                      <button
-                        onClick={() => {
-                          setPlannerForm((p) => ({ ...p, destination: dest.name }));
-                          setActivePage('planner');
-                        }}
-                        className={`px-3.5 py-2 rounded-xl text-xs ${theme.accentBtn}`}
-                      >
-                        Plan with AI
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => openInExplorer(dest.id || dest.name)}
+                          className="px-2.5 py-2 rounded-xl text-xs font-semibold border border-current/20 hover:border-amber-400 flex items-center gap-1 transition"
+                          title="Explore in 3D"
+                        >
+                          <Navigation className="w-3 h-3" /> 3D
+                        </button>
+                        <button
+                          onClick={() => {
+                            setPlannerForm((p) => ({ ...p, destination: dest.name }));
+                            setActivePage('planner');
+                          }}
+                          className={`px-3 py-2 rounded-xl text-xs ${theme.accentBtn}`}
+                        >
+                          Plan with AI
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2237,6 +2481,41 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
       )}
 
       {/* ====================================================================
+          PAGE 1C: TRAVELMATE 3D EXPLORER
+         ==================================================================== */}
+      {activePage === 'explorer' && (
+        <TravelMateExplorer
+          theme={theme}
+          initialDestinationId={explorerDestId}
+          languageName={currentLang.name}
+          languageNative={currentLang.native}
+          wishlistIds={wishlistIds}
+          selectedItineraryItems={selectedItineraryItems}
+          onToggleWishlistItem={toggleWishlist}
+          onToggleItineraryItem={handleToggleItineraryItem}
+          onSendToPlanner={handleSendExplorerToPlanner}
+          onContextChange={setExplorerContext}
+          onAskConcierge={handleAskConciergeFromExplorer}
+          showToast={showToast}
+          formatMoney={formatMoney}
+        />
+      )}
+
+      {/* ====================================================================
+          PAGE 1D: LOCAL FOOD, MARKETS & CULTURAL EXPERIENCES
+         ==================================================================== */}
+      {activePage === 'experiences' && (
+        <LocalExperiencesPage
+          theme={theme}
+          wishlistIds={wishlistIds}
+          selectedItineraryItems={selectedItineraryItems}
+          onToggleWishlistItem={toggleWishlist}
+          onToggleItineraryItem={handleToggleItineraryItem}
+          onOpenInExplorer={openInExplorer}
+        />
+      )}
+
+      {/* ====================================================================
           PAGE 2: AI TRAVEL PLANNER & DAY-WISE ITINERARY GENERATOR
          ==================================================================== */}
       {activePage === 'planner' && (
@@ -2273,10 +2552,20 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
                       <button
                         type="button"
                         onClick={() => handleVoiceSearch('planner')}
-                        className="px-3 rounded-xl border border-current/20 hover:border-amber-400 flex items-center justify-center"
-                        title="Speak Destination"
+                        aria-label={isListening && listeningTarget === 'planner' ? 'Stop voice input' : 'Speak destination'}
+                        aria-pressed={isListening && listeningTarget === 'planner'}
+                        className={`px-3 rounded-xl border flex items-center justify-center transition ${
+                          isListening && listeningTarget === 'planner'
+                            ? 'bg-rose-500 text-white border-rose-500 animate-pulse'
+                            : 'border-current/20 hover:border-amber-400'
+                        }`}
+                        title={isListening && listeningTarget === 'planner' ? 'Stop listening' : `Speak Destination (${currentLang.name})`}
                       >
-                        <Mic className="w-4 h-4 text-amber-500" />
+                        {isListening && listeningTarget === 'planner' ? (
+                          <MicOff className="w-4 h-4" />
+                        ) : (
+                          <Mic className="w-4 h-4 text-amber-500" />
+                        )}
                       </button>
                     </div>
                   </div>
@@ -2399,6 +2688,37 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
                       })}
                     </div>
                   </div>
+
+                  {/* Queued Landmarks & Experiences from 3D Explorer */}
+                  {selectedItineraryItems.length > 0 && (
+                    <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/5">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-amber-600">
+                          Must-Include Places ({selectedItineraryItems.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedItineraryItems([])}
+                          className="text-[11px] underline opacity-75 hover:opacity-100"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedItineraryItems.map((item) => (
+                          <button
+                            type="button"
+                            key={item}
+                            onClick={() => handleToggleItineraryItem(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-400/20 border border-amber-400/40"
+                            title="Remove from itinerary queue"
+                          >
+                            {item} <X className="w-3 h-3" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Transportation & Accommodation */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2748,20 +3068,28 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
                       </div>
                     </div>
                   </div>
-                  <div className="pt-4 border-t border-current/10 flex items-center justify-between">
+                  <div className="pt-4 border-t border-current/10 flex items-center justify-between gap-2">
                     <div>
                       <span className="block text-[10px] uppercase opacity-70">Est. Package</span>
                       <span className="text-base font-extrabold">{formatMoney(dest.avgCostInr)}</span>
                     </div>
-                    <button
-                      onClick={() => {
-                        setPlannerForm((p) => ({ ...p, destination: dest.name, budgetInr: dest.avgCostInr }));
-                        setActivePage('planner');
-                      }}
-                      className={`px-4 py-2 rounded-xl text-xs ${theme.accentBtn}`}
-                    >
-                      Generate AI Plan
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => openInExplorer(dest.id || dest.name)}
+                        className="px-3 py-2 rounded-xl text-xs font-semibold border border-current/20 hover:border-amber-400 flex items-center gap-1 transition"
+                      >
+                        <Navigation className="w-3.5 h-3.5" /> Explore in 3D
+                      </button>
+                      <button
+                        onClick={() => {
+                          setPlannerForm((p) => ({ ...p, destination: dest.name, budgetInr: dest.avgCostInr }));
+                          setActivePage('planner');
+                        }}
+                        className={`px-3.5 py-2 rounded-xl text-xs ${theme.accentBtn}`}
+                      >
+                        Generate AI Plan
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3069,7 +3397,9 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
             <ul className="space-y-2 opacity-85">
               <li><button onClick={() => setActivePage('home')}>{t.home}</button></li>
               <li><button onClick={() => setActivePage('destinations')}>{t.destinations}</button></li>
+              <li><button onClick={() => setActivePage('explorer')}>3D Explorer</button></li>
               <li><button onClick={() => setActivePage('hotels')}>{t.hotels}</button></li>
+              <li><button onClick={() => setActivePage('experiences')}>Local Experiences</button></li>
               <li><button onClick={() => setActivePage('gallery')}>Gallery</button></li>
               <li><button onClick={() => setActivePage('planner')}>{t.planner}</button></li>
             </ul>
@@ -3228,7 +3558,13 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
                 <Sparkles className="w-4 h-4 text-amber-400" />
                 <div>
                   <h4 className="font-bold text-sm">{t.chatTitle}</h4>
-                  <span className="text-[10px] text-emerald-300">Speaking {currentLang.native}</span>
+                  <span className="text-[10px] text-emerald-300">
+                    {explorerContext?.landmarkName
+                      ? `${explorerContext.landmarkName} • ${currentLang.native}`
+                      : explorerContext?.destinationName
+                      ? `${explorerContext.destinationName} • ${currentLang.native}`
+                      : `Speaking ${currentLang.native}`}
+                  </span>
                 </div>
               </div>
               <button onClick={() => setChatOpen(false)} className="p-1 hover:bg-white/10 rounded-full">
@@ -3259,10 +3595,20 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
               <button
                 type="button"
                 onClick={() => handleVoiceSearch('chat')}
-                className="p-2 rounded-full hover:bg-current/10 text-amber-500"
-                title="Voice Chat"
+                aria-label={isListening && listeningTarget === 'chat' ? 'Stop voice chat' : 'Voice chat input'}
+                aria-pressed={isListening && listeningTarget === 'chat'}
+                className={`p-2 rounded-full transition ${
+                  isListening && listeningTarget === 'chat'
+                    ? 'bg-rose-500 text-white animate-pulse'
+                    : 'hover:bg-current/10 text-amber-500'
+                }`}
+                title={isListening && listeningTarget === 'chat' ? 'Stop listening' : `Voice Chat (${currentLang.name})`}
               >
-                <Mic className="w-4 h-4" />
+                {isListening && listeningTarget === 'chat' ? (
+                  <MicOff className="w-4 h-4" />
+                ) : (
+                  <Mic className="w-4 h-4" />
+                )}
               </button>
               <input
                 type="text"

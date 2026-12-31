@@ -16,5 +16,5 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false
   },
-  "include": ["src", "main.tsx"]
+  "include": ["src", "main.tsx", "server.ts"]
 }
