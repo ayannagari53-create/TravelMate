@@ -12,6 +12,10 @@ import {
   PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip,
   ResponsiveContainer, Legend
 } from 'recharts';
+import PhotoGallery, {
+  INITIAL_GALLERY_MEMORIES,
+  GalleryMemory
+} from './src/components/PhotoGallery.tsx';
 
 // ============================================================================
 // 1. ALL 22 SCHEDULED INDIAN LANGUAGES + ENGLISH CONFIGURATION & TRANSLATIONS
@@ -1082,6 +1086,33 @@ export default function App() {
   const [hotelCityFilter, setHotelCityFilter] = useState('All');
   const [hotelMaxBudgetInr, setHotelMaxBudgetInr] = useState(60000);
 
+  // Photo Gallery & User-Uploaded Memories State (persisted locally)
+  const [userGalleryMemories, setUserGalleryMemories] = useState<GalleryMemory[]>(() => {
+    try {
+      const stored = localStorage.getItem('travelmate_user_memories_v1');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return [];
+  });
+
+  const [likedPhotoIds, setLikedPhotoIds] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem('travelmate_liked_photos_v1');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return [];
+  });
+
   // Voice Search State
   const [isListening, setIsListening] = useState(false);
 
@@ -1101,6 +1132,75 @@ export default function App() {
   const currentLang = INDIAN_LANGUAGES.find((l) => l.code === langCode) || INDIAN_LANGUAGES[0];
   const t = TRANSLATIONS[langCode] || TRANSLATIONS.en;
   const currency = CURRENCIES.find((c) => c.code === currencyCode) || CURRENCIES[0];
+
+  const galleryMemories = useMemo<GalleryMemory[]>(() => {
+    const likedSet = new Set(likedPhotoIds);
+    return [...userGalleryMemories, ...INITIAL_GALLERY_MEMORIES].map((item) => {
+      const isLiked = likedSet.has(item.id);
+      const baseLikes = item.isUserUpload ? Math.max(0, item.likes - 1) : item.likes;
+      return {
+        ...item,
+        liked: isLiked,
+        likes: isLiked ? baseLikes + 1 : baseLikes,
+      };
+    });
+  }, [userGalleryMemories, likedPhotoIds]);
+
+  const handleAddGalleryMemory = (memory: GalleryMemory) => {
+    const updated = [memory, ...userGalleryMemories];
+    setUserGalleryMemories(updated);
+    setLikedPhotoIds((prev) => {
+      const next = prev.includes(memory.id) ? prev : [...prev, memory.id];
+      try {
+        localStorage.setItem('travelmate_liked_photos_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+    try {
+      localStorage.setItem('travelmate_user_memories_v1', JSON.stringify(updated));
+    } catch {
+      showToast('Memory added for this session (browser storage is full).', 'info');
+    }
+  };
+
+  const handleDeleteGalleryMemory = (id: string) => {
+    const updated = userGalleryMemories.filter((m) => m.id !== id);
+    setUserGalleryMemories(updated);
+    setLikedPhotoIds((prev) => {
+      const next = prev.filter((item) => item !== id);
+      try {
+        localStorage.setItem('travelmate_liked_photos_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+    try {
+      localStorage.setItem('travelmate_user_memories_v1', JSON.stringify(updated));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleGalleryLike = (id: string) => {
+    setLikedPhotoIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      try {
+        localStorage.setItem('travelmate_liked_photos_v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handlePlanFromGallery = (destination: string) => {
+    setPlannerForm((p) => ({ ...p, destination }));
+    setActivePage('planner');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const formatMoney = (amountInr) => {
     const converted = Math.round((Number(amountInr) || 0) * currency.rate);
@@ -1162,7 +1262,7 @@ export default function App() {
 
   // Voice Recognition Handler (supports Indian locales)
   const handleVoiceSearch = (target = 'hero') => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
       showToast('Voice recognition is not supported in this browser.', 'error');
       return;
@@ -1198,7 +1298,7 @@ export default function App() {
   };
 
   // Generate AI Itinerary using Gemini API
-  const handleGenerateItinerary = async (e) => {
+  const handleGenerateItinerary = async (e?) => {
     if (e) e.preventDefault();
     if (!plannerForm.destination.trim()) {
       showToast('Please enter a destination.', 'error');
@@ -1215,7 +1315,7 @@ export default function App() {
 
     const start = new Date(plannerForm.departureDate);
     const end = new Date(plannerForm.returnDate);
-    const numDays = Math.max(1, Math.min(10, Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1));
+    const numDays = Math.max(1, Math.min(10, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1));
 
     const prompt = `Create a detailed, realistic ${numDays}-day luxury & smart travel itinerary for ${plannerForm.destination} departing from ${plannerForm.origin} for ${plannerForm.travellers} travellers.
 Dates: ${plannerForm.departureDate} to ${plannerForm.returnDate}.
@@ -1492,6 +1592,7 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
               { id: 'home', label: t.home },
               { id: 'destinations', label: t.destinations },
               { id: 'hotels', label: t.hotels },
+              { id: 'gallery', label: 'Gallery' },
               { id: 'planner', label: t.planner },
             ].map((item) => (
               <button
@@ -1713,6 +1814,7 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
             { id: 'home', label: t.home },
             { id: 'destinations', label: t.destinations },
             { id: 'hotels', label: t.hotels },
+            { id: 'gallery', label: 'Gallery' },
             { id: 'planner', label: t.planner },
             { id: 'budget', label: t.budget },
             { id: 'saved', label: `${t.saved} (${savedTrips.length})` },
@@ -2054,6 +2156,23 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
             </div>
           </section>
 
+          {/* PHOTO GALLERY & DESTINATION MEMORIES */}
+          <PhotoGallery
+            theme={theme}
+            memories={galleryMemories}
+            onAddMemory={handleAddGalleryMemory}
+            onDeleteMemory={handleDeleteGalleryMemory}
+            onToggleLike={handleToggleGalleryLike}
+            onPlanDestination={handlePlanFromGallery}
+            showToast={showToast}
+            user={user}
+            mode="preview"
+            onOpenFullGallery={() => {
+              setActivePage('gallery');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+
           {/* WHY CHOOSE TRAVELMATE AI */}
           <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-20">
             <div className={`rounded-3xl p-8 sm:p-12 border ${theme.cardBg}`}>
@@ -2098,6 +2217,23 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
             </div>
           </section>
         </main>
+      )}
+
+      {/* ====================================================================
+          PAGE 1B: TRAVELLER PHOTO GALLERY & MEMORIES
+         ==================================================================== */}
+      {activePage === 'gallery' && (
+        <PhotoGallery
+          theme={theme}
+          memories={galleryMemories}
+          onAddMemory={handleAddGalleryMemory}
+          onDeleteMemory={handleDeleteGalleryMemory}
+          onToggleLike={handleToggleGalleryLike}
+          onPlanDestination={handlePlanFromGallery}
+          showToast={showToast}
+          user={user}
+          mode="full"
+        />
       )}
 
       {/* ====================================================================
@@ -2934,6 +3070,7 @@ CRITICAL LANGUAGE REQUIREMENT: Write all descriptive text (title, summary, day t
               <li><button onClick={() => setActivePage('home')}>{t.home}</button></li>
               <li><button onClick={() => setActivePage('destinations')}>{t.destinations}</button></li>
               <li><button onClick={() => setActivePage('hotels')}>{t.hotels}</button></li>
+              <li><button onClick={() => setActivePage('gallery')}>Gallery</button></li>
               <li><button onClick={() => setActivePage('planner')}>{t.planner}</button></li>
             </ul>
           </div>
